@@ -1,0 +1,153 @@
+---
+title: "Fixtures"
+description: "How aion_custom_hr uses Frappe fixtures to ship configuration, and what each fixture file contains."
+---
+
+Frappe **fixtures** are a mechanism for bundling configuration records — such as custom fields, salary components, or workflow definitions — inside an app so they are applied automatically when the app is installed or migrated. Rather than asking administrators to recreate configuration manually in the UI, fixtures ship the configuration as JSON files that Frappe imports at migrate time.
+
+---
+
+## How fixtures work
+
+### Loading fixtures
+
+Fixtures are applied every time you run:
+
+```bash
+bench --site <site-name> migrate
+```
+
+Frappe reads the `fixtures` list from `hooks.py`, finds the matching JSON files in `<app>/fixtures/`, and upserts the records into the database. Existing records are updated in place; records that do not yet exist are created.
+
+### Re-exporting fixtures after UI changes
+
+If you modify a custom field, salary component, or salary structure assignment directly in the ERPNext UI and want to commit that change back to the fixture files, run:
+
+```bash
+bench --site <site-name> export-fixtures
+```
+
+This overwrites the fixture JSON files with the current state of the database for the doctypes listed in `hooks.py`. Commit the updated JSON files to source control so the changes are applied on the next `migrate` across all sites.
+
+<Warning>
+  `export-fixtures` overwrites the entire fixture file for each doctype — not just the records you changed. Review the git diff carefully before committing to avoid exporting unintended records.
+</Warning>
+
+---
+
+## Fixture configuration in `hooks.py`
+
+```python
+fixtures = [
+    "Custom Field",
+    "Salary Component",
+    {"dt": "Salary Structure Assignment"}
+]
+```
+
+The three entries tell Frappe which doctypes to manage as fixtures:
+
+| Entry | What it exports/imports |
+|---|---|
+| `"Custom Field"` | All `Custom Field` records whose JSON files are in `fixtures/`. This covers every custom field added to Employee, Department, Attendance, Shift Type, Timesheet, and Salary Structure Assignment. |
+| `"Salary Component"` | All `Salary Component` records in `fixtures/`. This ships the **Monthly Appraisal Bonus** component. |
+| `{"dt": "Salary Structure Assignment"}` | All `Salary Structure Assignment` records in `fixtures/`. This allows pre-configured salary structure assignments to be bundled with the app. Using the dict form (`{"dt": ...}`) without a `filters` key exports **all** records of that doctype from the site when `export-fixtures` is run — be deliberate about which assignments you commit. |
+
+---
+
+## Fixture files
+
+<CardGroup cols={2}>
+  <Card title="custom_fields.json" icon="table-columns">
+    Core custom fields for **Employee** (`years_of_experience`, `monthly_appraisal_score`) and **Department** (`work_assignment_approver`, `training_approver`).
+  </Card>
+  <Card title="attendance_custom_fields.json" icon="clock">
+    Custom fields for **Attendance**: `total_late_minutes` and `total_early_exit_minutes`, which record the measured deviation from the scheduled shift times.
+  </Card>
+  <Card title="attendance_status_property_setter.json" icon="circle-dot">
+    A `Property Setter` that extends the **Attendance `status` field options** to include the `Assume as Absent` value used by the automatic absence logic.
+  </Card>
+  <Card title="custom_field_shift_late_early_assume_absent.json" icon="triangle-exclamation">
+    Custom fields for **Shift Type** (`late_entry_assume_as_absent`, `early_exit_assume_as_absent`) and corresponding **Check** fields on **Attendance** that flag whether a record was automatically marked as `Assume as Absent`.
+  </Card>
+  <Card title="custom_field_timesheet_work_assignment_approver.json" icon="users">
+    A single custom field adding a `Work Assignment Approver` child table to **Timesheet**, used by the timesheet approval workflows.
+  </Card>
+  <Card title="salary_component.json" icon="percent">
+    The **Monthly Appraisal Bonus** salary component, including its formula and condition. See [Salary components](/configuration/salary-components) for full details.
+  </Card>
+  <Card title="salary_structure_assignment_custom_fields.json" icon="list-ol">
+    Custom fields adding a **Rates and Scores** section (five `rate_*` fields and five `score_*` fields) to **Salary Structure Assignment** for use in salary formula variables.
+  </Card>
+  <Card title="timesheet_approval_workflow.json" icon="code-branch">
+    A **Workflow** on the **Timesheet** doctype with states Draft → Pending Approval → Approved / Rejected. Approval is restricted to `Project Manager` or `Direct Manager` roles, with the condition that the approver must be the project manager of the linked project or the direct manager of the employee.
+  </Card>
+  <Card title="timesheet_workflow.json" icon="code-branch">
+    An alternative **Workflow** on **Timesheet** that gates approval on the generic `Approver` role rather than on project/manager relationships. Only one of the two timesheet workflows should be active at a time.
+  </Card>
+</CardGroup>
+
+---
+
+## Fixture file details
+
+### `timesheet_approval_workflow.json`
+
+This workflow uses a dynamic condition to identify the correct approver:
+
+```json
+[
+  {
+    "doctype": "Workflow",
+    "name": "Timesheet Approval Workflow",
+    "document_type": "Timesheet",
+    "is_active": 1,
+    "workflow_state_field": "status",
+    "states": [
+      {"state": "Draft",            "doc_status": 0, "allow_edit": "All"},
+      {"state": "Pending Approval", "doc_status": 0, "allow_edit": "Project Manager,Direct Manager"},
+      {"state": "Approved",         "doc_status": 1, "allow_edit": "Project Manager,Direct Manager"},
+      {"state": "Rejected",         "doc_status": 2, "allow_edit": "Project Manager,Direct Manager"}
+    ],
+    "transitions": [
+      {"state": "Draft",            "action": "Submit",  "next_state": "Pending Approval", "allowed": "All"},
+      {"state": "Pending Approval", "action": "Approve", "next_state": "Approved",         "allowed": "Project Manager,Direct Manager"},
+      {"state": "Pending Approval", "action": "Reject",  "next_state": "Rejected",         "allowed": "Project Manager,Direct Manager"}
+    ],
+    "condition": "eval: doc.project and frappe.db.get_value('Project', doc.project, 'project_manager') == frappe.session.user or not doc.project and frappe.db.get_value('Employee', doc.employee, 'reports_to') == frappe.session.user"
+  }
+]
+```
+
+The condition evaluates to `True` only for the user who is either:
+- the **project manager** of the project linked to the timesheet, or
+- the employee's **direct manager** (`reports_to`) when no project is linked.
+
+### `timesheet_workflow.json`
+
+The simpler role-based workflow:
+
+```json
+{
+  "doctype": "Workflow",
+  "name": "Timesheet Workflow",
+  "document_type": "Timesheet",
+  "is_active": 1,
+  "workflow_state_field": "status",
+  "states": [
+    {"state": "Draft",            "doc_status": 0, "allow_edit": "All"},
+    {"state": "Pending Approval", "doc_status": 0, "allow_edit": "Approver"},
+    {"state": "Approved",         "doc_status": 1, "allow_edit": "Approver"},
+    {"state": "Rejected",         "doc_status": 2, "allow_edit": "Approver"}
+  ],
+  "transitions": [
+    {"state": "Draft",            "action": "Submit",  "next_state": "Pending Approval", "allowed": "All"},
+    {"state": "Pending Approval", "action": "Approve", "next_state": "Approved",         "allowed": "Approver"},
+    {"state": "Pending Approval", "action": "Reject",  "next_state": "Rejected",         "allowed": "Approver"}
+  ]
+}
+```
+
+<Tip>
+  Only one workflow can be active on a doctype at a time. To switch between the two timesheet workflows, set `is_active` to `1` on the desired workflow and `0` on the other, then run `bench migrate`.
+</Tip>

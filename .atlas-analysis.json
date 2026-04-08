@@ -1,0 +1,75 @@
+{
+  "projectType": "framework",
+  "projectName": "aion_custom_hr",
+  "projectDescription": "A custom Frappe/ERPNext app that extends the HR module with smart attendance tracking, performance-based appraisal scoring, leave balance validation, and timesheet approval workflows.",
+  "theme": "palm",
+  "primaryColor": "#4F6CF6",
+  "lightColor": "#E8ECFE",
+  "darkColor": "#2D3FA6",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": ["introduction", "installation", "quickstart"]
+          },
+          {
+            "group": "Features",
+            "pages": [
+              "features/attendance-tracking",
+              "features/appraisal-scoring",
+              "features/leave-validation",
+              "features/timesheet-workflow"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/custom-fields",
+              "configuration/salary-components",
+              "configuration/fixtures"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Python API",
+            "pages": [
+              "api/attendance-status",
+              "api/appraisal-score",
+              "api/leave-application",
+              "api/timesheet"
+            ]
+          },
+          {
+            "group": "Client Scripts",
+            "pages": [
+              "api/js-attendance",
+              "api/js-appraisal"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Automatic attendance status calculation based on shift times and grace periods",
+    "Monthly appraisal score sync from Appraisal documents to Employee records",
+    "Performance-based salary bonus component formula (10%–25% of base)",
+    "Leave balance validation before Leave Application submission",
+    "Timesheet approval workflow with Draft → Pending Approval → Approved/Rejected states",
+    "Custom fields for years of experience, monthly appraisal score, and department approvers"
+  ],
+  "publicApiSurface": [
+    "aion_custom_hr.api.attendance_status.set_attendance_status(doc, method)",
+    "aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler(doc, method)",
+    "aion_custom_hr.api.leave_application.validate_leave_balance(doc, method)",
+    "aion_custom_hr.api.timesheet.check_project_approver(project, user)",
+    "aion_custom_hr.monthly_appraisal_bonus.calculate_monthly_appraisal_bonus(employee, base)"
+  ]
+}

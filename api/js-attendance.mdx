@@ -1,0 +1,89 @@
+---
+title: "Attendance client script"
+description: "Client-side JavaScript that automatically sets the Attendance status to 'Assume as Absent' when late minutes or early exit minutes are recorded."
+keywords: ["attendance", "client script", "frappe", "status", "late minutes", "early exit"]
+---
+
+## Overview
+
+`public/js/attendance_status.js` is a Frappe client script that runs in the browser whenever an **Attendance** form is open. It watches two numeric fields and sets the `status` field automatically when either value is greater than zero.
+
+<Note>
+  This script runs on the client side only. The server-side equivalent — `aion_custom_hr.api.attendance_status.set_attendance_status` — fires on the `validate` hook and enforces the same rule on save. Both layers work together.
+</Note>
+
+## How it is loaded
+
+The script is registered in `hooks.py` via the `doctype_js` mapping:
+
+```python hooks.py
+doctype_js = {
+    "Attendance": "public/js/attendance_status.js",
+    "Appraisal": "public/js/appraisal_monthly_score.js"
+}
+```
+
+Frappe automatically injects any file listed in `doctype_js` into the desk bundle for that doctype. The script is active as soon as the app is installed — no additional configuration is required.
+
+## The `frappe.ui.form.on` pattern
+
+Frappe client scripts use `frappe.ui.form.on(doctype, events)` to attach handlers to form lifecycle events and field changes. The second argument is a plain object whose keys are either lifecycle hooks (`refresh`, `before_save`, etc.) or field names. When a field's value changes in the form, Frappe calls the matching handler and passes the form object (`frm`) as the first argument.
+
+## Source code
+
+```javascript public/js/attendance_status.js
+frappe.ui.form.on('Attendance', {
+    refresh: function(frm) {
+        // Optionally, you can add logic to show/hide or style the status field
+    },
+    total_late_minutes: function(frm) {
+        update_status(frm);
+    },
+    total_early_exit_minutes: function(frm) {
+        update_status(frm);
+    }
+});
+
+function update_status(frm) {
+    if ((frm.doc.total_late_minutes > 0 || frm.doc.total_early_exit_minutes > 0) && frm.doc.status !== 'Assume as Absent') {
+        frm.set_value('status', 'Assume as Absent');
+        frappe.show_alert(__('Status set to Assume as Absent due to lateness or early exit.'));
+    }
+}
+```
+
+## Behaviour
+
+### Triggers
+
+The `update_status` helper is called whenever either of these fields changes in the open form:
+
+| Field | Description |
+| ----- | ----------- |
+| `total_late_minutes` | Minutes the employee arrived after the shift start grace period |
+| `total_early_exit_minutes` | Minutes the employee left before the shift end grace period |
+
+### Logic
+
+`update_status` applies one rule:
+
+- If `total_late_minutes > 0` **or** `total_early_exit_minutes > 0`, **and** `status` is not already `'Assume as Absent'`, then:
+  1. `frm.set_value('status', 'Assume as Absent')` — updates the field in the form without saving.
+  2. `frappe.show_alert(...)` — displays a brief notification banner to confirm the change.
+
+The guard (`status !== 'Assume as Absent'`) prevents redundant writes if the status was already set.
+
+<Tip>
+  `frm.set_value` updates the field value in the browser only. The change is persisted to the database when the user saves the document.
+</Tip>
+
+### What it does not do
+
+- It does not trigger on `refresh`. The `refresh` handler in the script is a placeholder with no logic.
+- It does not revert `status` if both minute fields are set back to zero — that case is not handled by this script.
+- It does not perform any server-side calls.
+
+## Related
+
+- Server-side handler: `aion_custom_hr.api.attendance_status.set_attendance_status` (fires on `validate`)
+- Hook registration: `doc_events` → `Attendance` → `validate` in `hooks.py`

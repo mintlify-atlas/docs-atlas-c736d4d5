@@ -1,0 +1,170 @@
+---
+title: "Attendance tracking"
+description: "Automatically compute late entry and early exit minutes against shift schedules, and flag attendance records based on configurable grace period and assume-as-absent thresholds."
+keywords: ["attendance", "late entry", "early exit", "shift type", "grace period", "assume as absent"]
+---
+
+## Overview
+
+When an Attendance record is saved, `aion_custom_hr` runs `set_attendance_status` via the `validate` hook. The function compares the employee's actual `in_time` and `out_time` against the assigned Shift Type's scheduled start and end times to compute lateness, early departure, and the resulting attendance status.
+
+```python
+# hooks.py
+doc_events = {
+    "Attendance": {
+        "validate": "aion_custom_hr.api.attendance_status.set_attendance_status"
+    }
+}
+```
+
+The handler fires every time an Attendance document is saved — both on create and on update.
+
+## Prerequisites
+
+- Each Attendance record must have a **Shift**, an **in\_time**, and an **out\_time** set. If any of these three fields is missing, `set_attendance_status` exits without modifying the document.
+- The assigned Shift Type must have `start_time` and `end_time` configured.
+
+## Configuring the Shift Type
+
+Open **HR → Shift Management → Shift Type** and set the following fields:
+
+| Field | Description |
+|---|---|
+| `start_time` | Scheduled shift start (e.g., `08:00:00`) |
+| `end_time` | Scheduled shift end (e.g., `17:00:00`) |
+| `late_entry_grace_period` | Minutes of lateness that are still treated as **Present** (e.g., `10`) |
+| `early_exit_grace_period` | Minutes of early departure that are still treated as **Present** (e.g., `10`) |
+| `late_entry_assume_as_absent` | Lateness threshold in minutes beyond which `late_entry_assume_as_absent` is set to `True` (e.g., `60`) |
+| `early_exit_assume_as_absent` | Early-exit threshold in minutes beyond which `early_exit_assume_as_absent` is set to `True` (e.g., `60`) |
+
+<Note>
+  All threshold fields default to `0` if left blank. A value of `0` for a grace period means no tolerance — any lateness or early exit will set the corresponding checkbox immediately.
+</Note>
+
+## What the handler computes
+
+### Step 1: Parse times
+
+The handler reads `shift.start_time` and `shift.end_time` (stored as `HH:MM:SS` strings) and aligns their date component to match the actual check-in and check-out dates:
+
+```python
+scheduled_in = datetime.strptime(str(shift.start_time), "%H:%M:%S")
+actual_in    = datetime.strptime(str(doc.in_time),      "%Y-%m-%d %H:%M:%S")
+
+scheduled_in = scheduled_in.replace(
+    year=actual_in.year, month=actual_in.month, day=actual_in.day
+)
+```
+
+The same alignment is applied for the out-time pair. This ensures cross-midnight shifts are handled correctly relative to each swipe date.
+
+### Step 2: Compute raw minutes
+
+```python
+raw_late         = int((actual_in   - scheduled_in).total_seconds() // 60)
+late_minutes     = raw_late  if raw_late  > 0 else 0
+
+raw_early        = int((scheduled_out - actual_out).total_seconds() // 60)
+early_exit_minutes = raw_early if raw_early > 0 else 0
+```
+
+- `late_minutes` is the number of whole minutes the employee arrived after the scheduled start. Negative values (early arrivals) are clamped to `0`.
+- `early_exit_minutes` is the number of whole minutes the employee left before the scheduled end. Negative values (staying late) are clamped to `0`.
+
+### Step 3: Set fields on the Attendance document
+
+| Field written | Value set |
+|---|---|
+| `total_late_minutes` | Raw late minutes (no grace deduction) |
+| `total_early_exit_minutes` | Raw early-exit minutes (no grace deduction) |
+| `late_entry` | `True` if `late_minutes > 0` |
+| `early_exit` | `True` if `early_exit_minutes > 0` |
+| `late_entry_assume_as_absent` | `True` if `late_entry_assume_as_absent` threshold is set **and** `late_minutes >= threshold` |
+| `early_exit_assume_as_absent` | `True` if `early_exit_assume_as_absent` threshold is set **and** `early_exit_minutes >= threshold` |
+
+<Note>
+  `total_late_minutes` and `total_early_exit_minutes` store the **actual** raw minutes — the grace period is not subtracted from these values. Grace periods only affect the `status` decision.
+</Note>
+
+### Step 4: Determine attendance status
+
+The following logic determines the `status` field:
+
+```python
+if late_minutes == 0 and early_exit_minutes == 0:
+    doc.status = 'Present'
+elif (late_minutes > 0 and late_minutes <= grace_late) and \
+     (early_exit_minutes > 0 and early_exit_minutes <= grace_early):
+    doc.status = 'Present'
+elif (late_minutes > 0 and late_minutes <= grace_late):
+    doc.status = 'Present'
+elif (early_exit_minutes > 0 and early_exit_minutes <= grace_early):
+    doc.status = 'Present'
+elif late_minutes > grace_late or early_exit_minutes > grace_early:
+    doc.status = 'Present'
+```
+
+All evaluated paths currently resolve to `'Present'`. The `late_entry_assume_as_absent` and `early_exit_assume_as_absent` checkbox fields on the Attendance document record which employees crossed the absence threshold — these flags can be used in downstream reports or salary rules.
+
+<Warning>
+  The `status` field is always set to `'Present'` by this handler. The assume-as-absent logic is captured in the checkbox fields, not in `status`. If your payroll or reporting rules depend on a distinct `'Assume as Absent'` status value, you will need to extend this handler.
+</Warning>
+
+## End-to-end example
+
+<Steps>
+  <Step title="Configure the Shift Type">
+    Open the **Morning Shift** Shift Type and set:
+    - `start_time` = `08:00:00`
+    - `end_time` = `17:00:00`
+    - `late_entry_grace_period` = `10`
+    - `early_exit_grace_period` = `10`
+    - `late_entry_assume_as_absent` = `60`
+    - `early_exit_assume_as_absent` = `60`
+  </Step>
+  <Step title="Save an Attendance record">
+    Create an Attendance record for the employee with:
+    - `shift` = `Morning Shift`
+    - `in_time` = `2024-01-15 08:25:00`
+    - `out_time` = `2024-01-15 16:45:00`
+  </Step>
+  <Step title="Handler runs on validate">
+    `set_attendance_status` fires and calculates:
+    - `late_minutes` = 25 (arrived 25 minutes after 08:00)
+    - `early_exit_minutes` = 15 (left 15 minutes before 17:00)
+  </Step>
+  <Step title="Fields are written">
+    The following values are set on the document:
+
+    | Field | Value |
+    |---|---|
+    | `total_late_minutes` | `25` |
+    | `total_early_exit_minutes` | `15` |
+    | `late_entry` | `True` |
+    | `early_exit` | `True` |
+    | `late_entry_assume_as_absent` | `False` (25 < 60) |
+    | `early_exit_assume_as_absent` | `False` (15 < 60) |
+    | `status` | `'Present'` |
+  </Step>
+</Steps>
+
+## Source reference
+
+The full handler is in `aion_custom_hr/api/attendance_status.py`:
+
+```python
+def set_attendance_status(doc, method=None):
+    if doc.shift and doc.in_time and doc.out_time:
+        shift = frappe.get_doc('Shift Type', doc.shift)
+        grace_late         = int(getattr(shift, "late_entry_grace_period",      0) or 0)
+        grace_early        = int(getattr(shift, "early_exit_grace_period",      0) or 0)
+        late_assume_absent  = int(getattr(shift, "late_entry_assume_as_absent",  0) or 0)
+        early_assume_absent = int(getattr(shift, "early_exit_assume_as_absent", 0) or 0)
+        ...
+        doc.total_late_minutes      = late_minutes
+        doc.total_early_exit_minutes = early_exit_minutes
+        doc.late_entry              = late_minutes > 0
+        doc.early_exit              = early_exit_minutes > 0
+        doc.late_entry_assume_as_absent  = late_assume_absent  and late_minutes  >= late_assume_absent
+        doc.early_exit_assume_as_absent  = early_assume_absent and early_exit_minutes >= early_assume_absent
+```

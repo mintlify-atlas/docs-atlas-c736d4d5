@@ -1,0 +1,175 @@
+---
+title: "Appraisal client script"
+description: "Client-side JavaScript for the Appraisal and Timesheet doctypes — triggers monthly score updates and project approver checks from the browser."
+keywords: ["appraisal", "timesheet", "client script", "frappe", "monthly score", "project approver"]
+---
+
+## Overview
+
+This page covers two client scripts shipped with `aion_custom_hr`:
+
+| Script | Doctype | File |
+| ------ | ------- | ---- |
+| Monthly appraisal score handler | Appraisal | `public/js/appraisal_monthly_score.js` |
+| Project approver check | Timesheet | `scripts/timesheet_project_approver_check.js` |
+
+Both scripts use `frappe.ui.form.on` to hook into form events and call server-side Python methods via `frappe.call`.
+
+## How `frappe.ui.form.on` works
+
+`frappe.ui.form.on(doctype, events)` registers handlers that Frappe runs in the browser when a form event or field change occurs. The handler receives the form object (`frm`) which exposes the current document as `frm.doc` and helper methods such as `frm.set_value`. `frappe.call` sends an authenticated XHR request to a whitelisted Python method and receives the result in a `callback`.
+
+---
+
+## Appraisal monthly score script
+
+### How it is loaded
+
+The script is registered in `hooks.py` via the `doctype_js` mapping:
+
+```python hooks.py
+doctype_js = {
+    "Attendance": "public/js/attendance_status.js",
+    "Appraisal": "public/js/appraisal_monthly_score.js"
+}
+```
+
+<Note>
+  The Timesheet script (`scripts/timesheet_project_approver_check.js`) is **not** listed in `doctype_js`. It must be loaded through another mechanism (for example, a Custom Script record in the Frappe desk, or a separate registration step).
+</Note>
+
+### Source code
+
+```javascript public/js/appraisal_monthly_score.js
+frappe.ui.form.on('Appraisal', {
+    refresh: function(frm) {
+        // console.log('Appraisal form refreshed');
+        frappe.call({
+            method: 'aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler',
+            args: { doc: frm.doc },
+            callback: function() {
+                // frappe.msgprint('Le score mensuel a été mis à jour (refresh).');
+            }
+        });
+    },
+    final_score: function(frm) {
+        // console.log('final_score changed:', frm.doc.final_score);
+        frappe.call({
+            method: 'aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler',
+            args: { doc: frm.doc },
+            callback: function() {
+                // frappe.msgprint('Le score mensuel a été mis à jour.');
+            }
+        });
+    },
+    total_score: function(frm) {
+        // console.log('total_score changed:', frm.doc.total_score);
+        frappe.call({
+            method: 'aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler',
+            args: { doc: frm.doc },
+            callback: function() {
+                // frappe.msgprint('Le score mensuel a été mis à jour.');
+            }
+        });
+    }
+});
+```
+
+### Triggers
+
+The script calls the same server method in three situations:
+
+| Event | When it fires |
+| ----- | ------------- |
+| `refresh` | Every time the Appraisal form loads or reloads |
+| `final_score` | When the `final_score` field value changes |
+| `total_score` | When the `total_score` field value changes |
+
+### What the call does
+
+Each handler calls:
+
+```
+aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler
+```
+
+It passes the entire current document (`frm.doc`) as the `doc` argument. The server method is responsible for updating the monthly appraisal score — the client script itself contains no scoring logic.
+
+The `callback` functions are defined but empty (the `frappe.msgprint` calls are commented out), so no confirmation message is shown to the user after the call completes.
+
+<Warning>
+  Because the handler also fires on `refresh`, the server method is called every time the Appraisal form is opened — not only when scores change. Ensure the server method is idempotent and handles being called with an unsaved document.
+</Warning>
+
+### Server-side complement
+
+The same Python method is also registered as a `doc_events` hook for server-side execution:
+
+```python hooks.py
+doc_events = {
+    "Appraisal": {
+        "on_submit": "aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler",
+        "on_update": "aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler"
+    },
+    ...
+}
+```
+
+The client script provides live updates while the form is open; the `doc_events` hooks ensure the score is also updated on save and submit.
+
+---
+
+## Timesheet project approver check script
+
+### Source code
+
+```javascript scripts/timesheet_project_approver_check.js
+frappe.ui.form.on('Timesheet', {
+    project: function(frm) {
+        if (frm.doc.project) {
+            frappe.call({
+                method: 'aion_custom_hr.api.timesheet.check_project_approver',
+                args: {
+                    project: frm.doc.project,
+                    user: frappe.session.user
+                },
+                callback: function(r) {
+                    if (!r.message.is_approver) {
+                        frappe.msgprint('Vous n'êtes pas autorisé à approuver ce projet dans ce département.');
+                    } else {
+                        frappe.msgprint('Projets liés à cet employé : ' + r.message.projects.join(', '));
+                    }
+                }
+            });
+        }
+    }
+});
+```
+
+### Trigger
+
+The handler fires when the `project` field changes on a Timesheet form. It only runs when `frm.doc.project` is non-empty — if the field is cleared, nothing happens.
+
+### What it does
+
+<Steps>
+  <Step title="Read the selected project">
+    When the user picks a project, the handler reads `frm.doc.project` and the current logged-in user from `frappe.session.user`.
+  </Step>
+  <Step title="Call the server">
+    It calls `aion_custom_hr.api.timesheet.check_project_approver`, passing `project` and `user` as arguments. The server method returns an object with at minimum an `is_approver` boolean and a `projects` array.
+  </Step>
+  <Step title="Show the result">
+    - If `r.message.is_approver` is `false`: displays the message *"Vous n'êtes pas autorisé à approuver ce projet dans ce département."* (You are not authorised to approve this project in this department.)
+    - If `r.message.is_approver` is `true`: displays a list of projects linked to the employee, joined with `, `.
+  </Step>
+</Steps>
+
+<Note>
+  The messages shown by `frappe.msgprint` in this script are in French. They are informational only — the script does not block saving or alter any field values based on the approver check result.
+</Note>
+
+### Related
+
+- Server method: `aion_custom_hr.api.timesheet.check_project_approver`
+- Timesheet workflow: see the [Timesheet workflow](/features/timesheet-workflow) feature page

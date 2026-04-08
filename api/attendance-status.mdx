@@ -1,0 +1,180 @@
+---
+title: 'Attendance status'
+description: 'Automatically compute late entry and early exit fields on Attendance records at validation time.'
+keywords: ['attendance', 'late entry', 'early exit', 'shift', 'grace period', 'status']
+---
+
+## Overview
+
+`set_attendance_status` runs during the `validate` hook on every **Attendance** document. When a shift, check-in time, and check-out time are all present, it reads the grace and assume-absent thresholds from the linked **Shift Type** and writes computed late/early fields back to the document.
+
+## Hook registration
+
+Registered in `aion_custom_hr/hooks.py`:
+
+```python hooks.py
+doc_events = {
+    "Attendance": {
+        "validate": "aion_custom_hr.api.attendance_status.set_attendance_status"
+    }
+}
+```
+
+## Function signature
+
+```python
+def set_attendance_status(doc, method=None)
+```
+
+**Module:** `aion_custom_hr.api.attendance_status`
+
+## Parameters
+
+<ParamField path="doc" type="object" required>
+  The Attendance document being validated. Must expose the fields listed below.
+</ParamField>
+
+<ParamField path="method" type="string" default="None">
+  The hook event name passed by Frappe. Not used inside the function body; included only to satisfy the doc-event callback signature.
+</ParamField>
+
+## Fields read from the document
+
+| Field | Type | Description |
+|---|---|---|
+| `doc.shift` | string | Name of the linked Shift Type. Guards the entire function — if absent, nothing executes. |
+| `doc.in_time` | datetime string | Actual check-in timestamp (`YYYY-MM-DD HH:MM:SS`). |
+| `doc.out_time` | datetime string | Actual check-out timestamp (`YYYY-MM-DD HH:MM:SS`). |
+
+## Fields read from Shift Type
+
+<Note>
+  All four fields below default to `0` if the attribute is missing or `None` on the Shift Type record.
+</Note>
+
+| Shift Type field | Type | Description |
+|---|---|---|
+| `start_time` | time string (`HH:MM:SS`) | Scheduled shift start. |
+| `end_time` | time string (`HH:MM:SS`) | Scheduled shift end. |
+| `late_entry_grace_period` | int (minutes) | Late arrivals within this window are still treated as on-time. |
+| `early_exit_grace_period` | int (minutes) | Early departures within this window are still treated as on-time. |
+| `late_entry_assume_as_absent` | int (minutes) | If late minutes reach or exceed this value, the assume-as-absent flag is set. |
+| `early_exit_assume_as_absent` | int (minutes) | If early-exit minutes reach or exceed this value, the assume-as-absent flag is set. |
+
+## Fields written to the Attendance document
+
+<ResponseField name="total_late_minutes" type="integer">
+  Raw minutes the employee arrived after `start_time`. Zero when on-time or early.
+</ResponseField>
+
+<ResponseField name="total_early_exit_minutes" type="integer">
+  Raw minutes the employee left before `end_time`. Zero when on-time or late to leave.
+</ResponseField>
+
+<ResponseField name="late_entry" type="boolean">
+  `True` when `total_late_minutes > 0`.
+</ResponseField>
+
+<ResponseField name="early_exit" type="boolean">
+  `True` when `total_early_exit_minutes > 0`.
+</ResponseField>
+
+<ResponseField name="late_entry_assume_as_absent" type="boolean">
+  `True` when `late_entry_assume_as_absent` threshold on the Shift Type is configured and `total_late_minutes >= threshold`.
+</ResponseField>
+
+<ResponseField name="early_exit_assume_as_absent" type="boolean">
+  `True` when `early_exit_assume_as_absent` threshold on the Shift Type is configured and `total_early_exit_minutes >= threshold`.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Always set to `'Present'` when the function runs (all cases in the current implementation resolve to Present).
+</ResponseField>
+
+## Status logic
+
+The function evaluates four cases in order. All currently resolve to `'Present'`:
+
+| Condition | `status` |
+|---|---|
+| On time in and out (`late_minutes == 0` and `early_exit_minutes == 0`) | `Present` |
+| Both late and early, but each within its grace period | `Present` |
+| Late only, within grace period | `Present` |
+| Early exit only, within grace period | `Present` |
+| Either late or early exit exceeds grace period | `Present` |
+
+<Note>
+  The late/early minutes are stored as raw values (no grace-period subtraction). The grace period only influences the status decision, not the stored totals.
+</Note>
+
+## Error behaviour
+
+If datetime parsing fails, `frappe.throw()` is called with a message containing the Python exception details. Computation errors for individual minute values are caught silently and default to `0`, with the error written to the Frappe error log.
+
+## Source code
+
+```python aion_custom_hr/api/attendance_status.py
+
+import frappe
+from datetime import datetime
+
+def set_attendance_status(doc, method=None):
+    if doc.shift and doc.in_time and doc.out_time:
+        shift = frappe.get_doc('Shift Type', doc.shift)
+        grace_late = int(getattr(shift, "late_entry_grace_period", 0) or 0)
+        grace_early = int(getattr(shift, "early_exit_grace_period", 0) or 0)
+        late_assume_absent = int(getattr(shift, "late_entry_assume_as_absent", 0) or 0)
+        early_assume_absent = int(getattr(shift, "early_exit_assume_as_absent", 0) or 0)
+        fmt_time = "%H:%M:%S"
+        fmt_dt = "%Y-%m-%d %H:%M:%S"
+        frappe.logger().info(f"Attendance debug: in_time={doc.in_time}, out_time={doc.out_time}, shift_in={shift.start_time}, shift_out={shift.end_time}, grace_late={grace_late}, grace_early={grace_early}")
+        try:
+            scheduled_in = datetime.strptime(str(shift.start_time), fmt_time)
+            actual_in = datetime.strptime(str(doc.in_time), fmt_dt)
+            scheduled_out = datetime.strptime(str(shift.end_time), fmt_time)
+            actual_out = datetime.strptime(str(doc.out_time), fmt_dt)
+            # Aligner la date sur celle du pointage
+            scheduled_in = scheduled_in.replace(year=actual_in.year, month=actual_in.month, day=actual_in.day)
+            scheduled_out = scheduled_out.replace(year=actual_out.year, month=actual_out.month, day=actual_out.day)
+        except Exception as e:
+            frappe.throw(f"Erreur de parsing des horaires : {e}")
+        try:
+            raw_late = int((actual_in - scheduled_in).total_seconds() // 60)
+            late_minutes = raw_late if raw_late > 0 else 0
+        except Exception as e:
+            frappe.logger().error(f"Attendance late_minutes error: {e}")
+            late_minutes = 0
+        try:
+            raw_early = int((scheduled_out - actual_out).total_seconds() // 60)
+            early_exit_minutes = raw_early if raw_early > 0 else 0
+        except Exception as e:
+            frappe.logger().error(f"Attendance early_exit_minutes error: {e}")
+            early_exit_minutes = 0
+        frappe.logger().info(f"Attendance debug: late_minutes={late_minutes}, early_exit_minutes={early_exit_minutes}")
+        # Total late/early minutes = tous les minutes réels (pas de soustraction de la tolérance)
+        doc.total_late_minutes = late_minutes
+        doc.total_early_exit_minutes = early_exit_minutes
+        # Ajout des cases à cocher
+        doc.late_entry = late_minutes > 0
+        doc.early_exit = early_exit_minutes > 0
+        # Ajout des nouveaux checkboxes
+        doc.late_entry_assume_as_absent = False
+        doc.early_exit_assume_as_absent = False
+        if late_assume_absent and late_minutes >= late_assume_absent:
+            doc.late_entry_assume_as_absent = True
+        if early_assume_absent and early_exit_minutes >= early_assume_absent:
+            doc.early_exit_assume_as_absent = True
+        # Cas pile à l'heure
+        if late_minutes == 0 and early_exit_minutes == 0:
+            doc.status = 'Present'
+        # Cas retard et/ou départ anticipé dans la tolérance
+        elif (late_minutes > 0 and late_minutes <= grace_late) and (early_exit_minutes > 0 and early_exit_minutes <= grace_early):
+            doc.status = 'Present'
+        elif (late_minutes > 0 and late_minutes <= grace_late):
+            doc.status = 'Present'
+        elif (early_exit_minutes > 0 and early_exit_minutes <= grace_early):
+            doc.status = 'Present'
+        # Cas dépassement de tolérance (un ou les deux)
+        elif late_minutes > grace_late or early_exit_minutes > grace_early:
+            doc.status = 'Present'
+```

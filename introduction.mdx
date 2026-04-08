@@ -1,0 +1,48 @@
+---
+title: "Introduction"
+description: "aion_custom_hr is a custom Frappe/ERPNext app that extends the HR module with smart attendance tracking, performance-based appraisal scoring, leave balance validation, and timesheet approval workflows."
+---
+
+## What is aion_custom_hr?
+
+`aion_custom_hr` is a Frappe custom app built on top of ERPNext's HR module. It adds intelligent automations and validations that make HR workflows more accurate and efficient — from tracking late arrivals against configurable grace periods to automatically calculating monthly performance bonuses.
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install the app into your Frappe bench in minutes
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get up and running with a working configuration
+  </Card>
+  <Card title="Features" icon="star" href="/features/attendance-tracking">
+    Explore attendance tracking, appraisals, leaves, and timesheets
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/attendance-status">
+    Browse the full Python and client-side API surface
+  </Card>
+</CardGroup>
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="Attendance tracking" icon="clock" href="/features/attendance-tracking">
+    Automatically calculates late entry and early exit minutes against shift grace periods, and flags employees as "Assume as Absent" when thresholds are exceeded.
+  </Card>
+  <Card title="Appraisal scoring" icon="chart-line" href="/features/appraisal-scoring">
+    Syncs monthly appraisal scores from submitted Appraisal documents directly to the Employee record for use in salary calculations.
+  </Card>
+  <Card title="Leave validation" icon="calendar-check" href="/features/leave-validation">
+    Validates leave balance before a Leave Application is saved, preventing over-allocation at the document level.
+  </Card>
+  <Card title="Timesheet workflows" icon="list-check" href="/features/timesheet-workflow">
+    Adds a structured Draft → Pending Approval → Approved/Rejected workflow for Timesheets, with per-department project approver configuration.
+  </Card>
+</CardGroup>
+
+## How it works
+
+`aion_custom_hr` uses Frappe's `doc_events` hook system to attach Python handlers to standard HR doctypes. No core ERPNext files are modified — all logic is injected via hooks, custom fields, and fixtures, making the app safe to install alongside any ERPNext version ≥ 15.
+
+<Note>
+  This app requires Frappe and ERPNext (HR module) to be installed. It does not function as a standalone application.
+</Note>

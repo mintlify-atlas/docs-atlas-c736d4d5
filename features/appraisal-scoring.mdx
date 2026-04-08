@@ -1,0 +1,156 @@
+---
+title: "Appraisal scoring"
+description: "Automatically sync a percentage-based monthly appraisal score from submitted Appraisal documents to the Employee record, and use that score to calculate a tiered Monthly Appraisal Bonus salary component."
+keywords: ["appraisal", "monthly score", "bonus", "salary component", "performance"]
+---
+
+## Overview
+
+`aion_custom_hr` connects the Appraisal doctype to the Employee record and to payroll through two linked pieces:
+
+1. **Score sync** — when an Appraisal is submitted or updated, `update_monthly_appraisal_score_handler` converts `total_score` to a percentage and writes it to the Employee's `monthly_appraisal_score` custom field.
+2. **Bonus calculation** — the `Monthly Appraisal Bonus` salary component formula reads `monthly_appraisal_score` from the Employee record and returns a tiered bonus amount.
+
+```python
+# hooks.py
+doc_events = {
+    "Appraisal": {
+        "on_submit": "aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler",
+        "on_update": "aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler"
+    }
+}
+```
+
+## Part 1: Score sync
+
+### When it runs
+
+The handler fires on two Appraisal events:
+
+- `on_submit` — when the Appraisal is submitted for the first time (docstatus transitions from 0 to 1)
+- `on_update` — when an already-submitted Appraisal is saved again (e.g., after an amendment)
+
+### How the score is calculated
+
+The handler fetches the **latest submitted Appraisal** for the employee (ordered by `modified desc`, limit 1) and reads its `total_score`:
+
+```python
+last_appraisal = frappe.get_all(
+    "Appraisal",
+    filters={"employee": doc.employee, "docstatus": 1},
+    fields=["final_score", "total_score"],
+    order_by="modified desc",
+    limit=1
+)
+
+if last_appraisal:
+    raw_score    = last_appraisal[0].get("total_score", 0)
+    monthly_score = (raw_score / 5) * 100 if raw_score else 0
+else:
+    monthly_score = 0
+```
+
+The conversion formula is:
+
+```
+monthly_score = (total_score / 5) × 100
+```
+
+This assumes `total_score` is on a 0–5 scale. A score of 5.0 maps to 100%, 4.0 maps to 80%, and so on.
+
+### When the Employee record is updated
+
+The handler only writes to the database when the computed score differs from the value already stored:
+
+```python
+if emp_doc.monthly_appraisal_score != monthly_score:
+    frappe.db.set_value("Employee", doc.employee, "monthly_appraisal_score", monthly_score)
+```
+
+This prevents unnecessary write operations when the score has not changed.
+
+<Note>
+  The handler always queries the latest submitted Appraisal — not necessarily the one that triggered the event. If multiple Appraisals exist for the same employee, the most recently modified submitted record wins.
+</Note>
+
+## Part 2: Monthly Appraisal Bonus salary component
+
+### Bonus tiers
+
+The `calculate_monthly_appraisal_bonus` function reads `monthly_appraisal_score` from the Employee record and returns a bonus amount as a percentage of the employee's base salary:
+
+```python
+def calculate_monthly_appraisal_bonus(employee, base):
+    emp_doc     = frappe.get_doc("Employee", employee)
+    latest_score = emp_doc.monthly_appraisal_score or 0
+
+    if   latest_score >= 95:  component_amount = base * 0.25
+    elif latest_score >= 90:  component_amount = base * 0.225
+    elif latest_score >= 75:  component_amount = base * 0.20
+    elif latest_score >= 65:  component_amount = base * 0.15
+    elif latest_score >= 50:  component_amount = base * 0.10
+    else:                     component_amount = 0.0
+
+    return component_amount
+```
+
+| Monthly score | Bonus (% of base) |
+|---|---|
+| ≥ 95 | 25% |
+| ≥ 90 | 22.5% |
+| ≥ 75 | 20% |
+| ≥ 65 | 15% |
+| ≥ 50 | 10% |
+| < 50 | 0% |
+
+### Wiring the bonus to a Salary Structure
+
+The `Monthly Appraisal Bonus` salary component ships with its formula pre-configured as a fixture. The formula is a Python expression stored directly on the salary component record:
+
+```python
+(base * 0.25) if monthly_appraisal_score >= 95 else \
+(base * 0.225) if monthly_appraisal_score >= 90 else \
+(base * 0.20) if monthly_appraisal_score >= 75 else \
+(base * 0.15) if monthly_appraisal_score >= 65 else \
+(base * 0.10) if monthly_appraisal_score >= 50 else 0.0
+```
+
+Frappe evaluates this expression at payroll time using the two variables `base` (from the Salary Structure Assignment) and `monthly_appraisal_score` (from the Employee record). The component only runs when `base > 0`.
+
+To use it, add the **Monthly Appraisal Bonus** component to your Salary Structure's Earnings table. See [Salary components](/configuration/salary-components) for step-by-step instructions.
+
+<Note>
+  The `calculate_monthly_appraisal_bonus` Python function in `aion_custom_hr/monthly_appraisal_bonus.py` mirrors this same tier logic and can be used in custom scripts or server-side automation. The salary component does not call this function — it uses the inline formula expression directly.
+</Note>
+
+## Full flow
+
+<Steps>
+  <Step title="Complete and submit an Appraisal">
+    Open the employee's Appraisal document, fill in ratings, and submit it. The `total_score` field must be populated (0–5 scale).
+  </Step>
+  <Step title="Handler converts and syncs the score">
+    `update_monthly_appraisal_score_handler` fires on `on_submit`. It fetches the latest submitted Appraisal, computes `monthly_score = (total_score / 5) × 100`, and writes it to `Employee.monthly_appraisal_score` if the value changed.
+  </Step>
+  <Step title="Verify the Employee record">
+    Open the Employee document and confirm the **Monthly Appraisal Score** custom field has been updated. For example, a `total_score` of `4.0` should produce a `monthly_appraisal_score` of `80`.
+  </Step>
+  <Step title="Run the payroll">
+    When Salary Slips are generated, the `Monthly Appraisal Bonus` salary component formula calls `calculate_monthly_appraisal_bonus(employee, base)`. For a score of `80` and a base of `10,000`, the bonus is `10,000 × 0.20 = 2,000`.
+  </Step>
+</Steps>
+
+## Example calculation
+
+An employee has a `total_score` of `4.5` on their latest Appraisal and a base salary of `8,000`.
+
+| Step | Value |
+|---|---|
+| `total_score` from Appraisal | `4.5` |
+| `monthly_score` = (4.5 / 5) × 100 | `90.0` |
+| Tier matched | ≥ 90 → 22.5% |
+| Bonus = 8,000 × 0.225 | `1,800` |
+
+<Warning>
+  If no submitted Appraisal exists for an employee, `monthly_appraisal_score` is set to `0` and the bonus will be `0`. Ensure Appraisals are submitted before generating Salary Slips for the period.
+</Warning>

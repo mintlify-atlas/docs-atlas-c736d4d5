@@ -1,0 +1,98 @@
+---
+title: "Leave validation"
+description: "Prevent employees from submitting leave requests that exceed their available balance by validating against the Leave Balance doctype on every save."
+keywords: ["leave application", "leave balance", "validation", "remaining leaves"]
+---
+
+## Overview
+
+Before a Leave Application is saved, `aion_custom_hr` checks the employee's available leave balance for the requested leave type. If the number of days requested exceeds the remaining balance, Frappe throws an error and the document cannot be saved.
+
+```python
+# hooks.py
+doc_events = {
+    "Leave Application": {
+        "validate": "aion_custom_hr.api.leave_application.validate_leave_balance"
+    }
+}
+```
+
+## When it runs
+
+The `validate_leave_balance` function fires on the `validate` event, which is triggered every time a Leave Application is saved — including on draft saves, before submission, and on any update. This means the balance check runs regardless of the document's workflow state.
+
+## How it works
+
+```python
+def validate_leave_balance(doc, method=None):
+    leave_balance = frappe.db.get_value('Leave Balance', {
+        'employee': doc.employee,
+        'leave_type': doc.leave_type
+    }, 'remaining_leaves')
+
+    requested_days = doc.total_leave_days or 0
+
+    if leave_balance is not None and requested_days > leave_balance:
+        frappe.throw(
+            f"Solde insuffisant : il vous reste {leave_balance} jours, "
+            f"vous avez demandé {requested_days}."
+        )
+```
+
+<Steps>
+  <Step title="Look up the Leave Balance record">
+    The handler queries the `Leave Balance` doctype for a record matching both `employee` and `leave_type`. If no matching Leave Balance record exists (i.e., `leave_balance` is `None`), the validation is skipped and the document saves normally.
+  </Step>
+  <Step title="Read the requested days">
+    The handler reads `doc.total_leave_days`. If the field is empty, it defaults to `0`.
+  </Step>
+  <Step title="Compare and throw if exceeded">
+    If `total_leave_days > remaining_leaves`, `frappe.throw()` is called. The document save is aborted and the error message is displayed to the user.
+  </Step>
+</Steps>
+
+## What the user sees
+
+When a leave request exceeds the available balance, the user sees a red error banner in the Leave Application form:
+
+```
+Solde insuffisant : il vous reste 3 jours, vous avez demandé 5.
+```
+
+The document is not saved. The user must reduce the number of requested days or choose a different leave type before the form can be submitted.
+
+<Note>
+  The error message is currently in French. If your instance uses a different language, update the string in `aion_custom_hr/api/leave_application.py`.
+</Note>
+
+## Behavior when no Leave Balance record exists
+
+If the `Leave Balance` doctype has no record for the employee and leave type combination, the handler returns `None` for `leave_balance` and the `if leave_balance is not None` guard prevents any error from being thrown. The Leave Application saves without a balance check.
+
+<Warning>
+  Leave Applications for employees or leave types not tracked in the `Leave Balance` doctype bypass this validation entirely. Ensure that `Leave Balance` records are created and maintained for all active employees and leave types you want to control.
+</Warning>
+
+## Prerequisites
+
+- The `Leave Balance` doctype must exist with at least these fields: `employee`, `leave_type`, `remaining_leaves`.
+- Leave Balance records must be populated before employees begin submitting leave requests.
+
+## Example
+
+An employee has 3 days of **Annual Leave** remaining. They submit a Leave Application for 5 days.
+
+| Field | Value |
+|---|---|
+| `doc.employee` | `EMP-001` |
+| `doc.leave_type` | `Annual Leave` |
+| `doc.total_leave_days` | `5` |
+| `Leave Balance.remaining_leaves` | `3` |
+
+The handler finds `5 > 3` and calls `frappe.throw()`. The user sees:
+
+```
+Solde insuffisant : il vous reste 3 jours, vous avez demandé 5.
+```
+
+The document is not saved.

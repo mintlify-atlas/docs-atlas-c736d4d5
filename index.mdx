@@ -1,97 +1,48 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "aion_custom_hr"
+description: "A custom Frappe/ERPNext app that extends the HR module with smart attendance tracking, performance-based appraisal scoring, leave balance validation, and timesheet approval workflows."
 ---
 
-## Setting up
+## What is aion_custom_hr?
 
-Get your documentation site up and running in minutes.
+`aion_custom_hr` is a Frappe custom app built on top of ERPNext's HR module. It adds intelligent automations and validations that make HR workflows more accurate and efficient — from tracking late arrivals against configurable grace periods to automatically calculating monthly performance bonuses.
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install the app into your Frappe bench in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get up and running with a working configuration
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Features" icon="star" href="/features/attendance-tracking">
+    Explore attendance tracking, appraisals, leaves, and timesheets
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/attendance-status">
+    Browse the full Python and client-side API surface
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Key features
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="Attendance tracking" icon="clock" href="/features/attendance-tracking">
+    Automatically calculates late entry and early exit minutes against shift grace periods, and flags employees as "Assume as Absent" when thresholds are exceeded.
+  </Card>
+  <Card title="Appraisal scoring" icon="chart-line" href="/features/appraisal-scoring">
+    Syncs monthly appraisal scores from submitted Appraisal documents directly to the Employee record for use in salary calculations.
+  </Card>
+  <Card title="Leave validation" icon="calendar-check" href="/features/leave-validation">
+    Validates leave balance before a Leave Application is saved, preventing over-allocation at the document level.
+  </Card>
+  <Card title="Timesheet workflows" icon="list-check" href="/features/timesheet-workflow">
+    Adds a structured Draft → Pending Approval → Approved/Rejected workflow for Timesheets, with per-department project approver configuration.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## How it works
 
-## Need inspiration?
+`aion_custom_hr` uses Frappe's `doc_events` hook system to attach Python handlers to standard HR doctypes. No core ERPNext files are modified — all logic is injected via hooks, custom fields, and fixtures, making the app safe to install alongside any ERPNext version ≥ 15.
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Note>
+  This app requires Frappe and ERPNext (HR module) to be installed. It does not function as a standalone application.
+</Note>

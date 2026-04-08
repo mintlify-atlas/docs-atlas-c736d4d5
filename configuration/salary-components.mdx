@@ -1,0 +1,116 @@
+---
+title: "Salary components"
+description: "The Monthly Appraisal Bonus salary component shipped by aion_custom_hr and how to use it in a salary structure."
+---
+
+`aion_custom_hr` ships one custom salary component: **Monthly Appraisal Bonus**. It is an earning component whose amount is calculated by a formula that reads the employee's `monthly_appraisal_score` field at payroll time.
+
+---
+
+## Monthly Appraisal Bonus
+
+| Property | Value |
+|---|---|
+| Component name | Monthly Appraisal Bonus |
+| Type | Earning |
+| Amount based on formula | Yes |
+| Condition | `base > 0` |
+| Tax applicable | No |
+| Depends on LWP | No |
+| Included in total | Yes |
+
+### Bonus tiers
+
+The formula awards a percentage of the employee's base salary depending on their monthly appraisal score:
+
+| Score range | Bonus % of base |
+|---|---|
+| ≥ 95 | 25% |
+| ≥ 90 | 22.5% |
+| ≥ 75 | 20% |
+| ≥ 65 | 15% |
+| ≥ 50 | 10% |
+| < 50 | 0% |
+
+### Formula
+
+```python
+(base * 0.25) if monthly_appraisal_score >= 95 else \
+(base * 0.225) if monthly_appraisal_score >= 90 else \
+(base * 0.20) if monthly_appraisal_score >= 75 else \
+(base * 0.15) if monthly_appraisal_score >= 65 else \
+(base * 0.10) if monthly_appraisal_score >= 50 else 0.0
+```
+
+The formula uses two variables that Frappe resolves at payroll time:
+
+- **`base`** — the employee's base salary, taken from the Salary Structure Assignment.
+- **`monthly_appraisal_score`** — the value of the custom field with the same name on the Employee record. This is written automatically whenever an Appraisal is submitted or updated (see [how the score is populated](#how-monthly_appraisal_score-is-populated) below).
+
+The component only runs when `base > 0`. An employee with no base salary defined will receive `0.0` regardless of their score.
+
+### Source fixture
+
+```json
+{
+  "doctype": "Salary Component",
+  "name": "Monthly Appraisal Bonus",
+  "salary_component": "Monthly Appraisal Bonus",
+  "type": "Earning",
+  "is_active": 1,
+  "depends_on_lwp": 0,
+  "variable_based_on_taxable_salary": 0,
+  "amount_based_on_formula": 1,
+  "formula": "(base * 0.25) if monthly_appraisal_score >= 95 else (base * 0.225) if monthly_appraisal_score >= 90 else (base * 0.20) if monthly_appraisal_score >= 75 else (base * 0.15) if monthly_appraisal_score >= 65 else (base * 0.10) if monthly_appraisal_score >= 50 else 0.0",
+  "is_tax_applicable": 0,
+  "do_not_include_in_total": 0,
+  "condition": "base > 0"
+}
+```
+
+---
+
+## How `monthly_appraisal_score` is populated
+
+The `monthly_appraisal_score` field on the Employee record is never edited manually. It is maintained by a document event hook defined in `hooks.py`:
+
+```python
+doc_events = {
+    "Appraisal": {
+        "on_submit": "aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler",
+        "on_update": "aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler"
+    }
+}
+```
+
+Every time an Appraisal document is submitted or updated, the handler reads the appraisal result and writes it to `monthly_appraisal_score` on the linked Employee. This means the value available at payroll run time always reflects the most recently processed Appraisal.
+
+<Note>
+  The bonus calculation uses whatever value is on the Employee record at the moment the payslip is generated. Make sure all Appraisals for the pay period are submitted **before** running payroll.
+</Note>
+
+---
+
+## Adding the component to a salary structure
+
+<Steps>
+  <Step title="Open the target salary structure">
+    Go to **Payroll > Salary Structure** and open the structure you want to attach the bonus to, or create a new one.
+  </Step>
+  <Step title="Add the component to the Earnings table">
+    In the **Earnings** child table, click **Add Row** and select **Monthly Appraisal Bonus** from the component lookup. The formula and condition are stored on the component itself — you do not need to re-enter them here.
+  </Step>
+  <Step title="Save and submit the salary structure">
+    Save the structure. If it is already assigned to employees, the change takes effect on the next payroll run.
+  </Step>
+  <Step title="Assign the structure to employees">
+    If this is a new structure, create a **Salary Structure Assignment** for each employee who should receive the bonus. Set the **From Date** to the start of the period in which the bonus should first apply.
+  </Step>
+  <Step title="Ensure appraisals are submitted before running payroll">
+    Submit all Appraisals for the pay period so that `monthly_appraisal_score` is up to date on each Employee record before you run the payroll.
+  </Step>
+</Steps>
+
+<Warning>
+  If `monthly_appraisal_score` is `0` or has never been set (because no Appraisal has been submitted for the employee), the formula evaluates to `0.0` and no bonus is included in the payslip.
+</Warning>

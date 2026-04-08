@@ -1,0 +1,184 @@
+---
+title: 'Appraisal score'
+description: 'Sync the latest appraisal score to the Employee record and compute the monthly appraisal bonus.'
+keywords: ['appraisal', 'score', 'bonus', 'employee', 'monthly appraisal score', 'salary component']
+---
+
+## Overview
+
+Two functions work together to keep an employee's appraisal score current and to translate it into a salary bonus amount.
+
+- **`update_monthly_appraisal_score_handler`** — a Frappe doc-event callback that fires on Appraisal submit and update. It looks up the most recent submitted appraisal, converts the raw score to a percentage, and writes it to `Employee.monthly_appraisal_score`.
+- **`calculate_monthly_appraisal_bonus`** — a pure calculation helper called during payroll processing. It reads `monthly_appraisal_score` from the Employee record and returns the bonus amount as a fraction of base salary.
+
+---
+
+## `update_monthly_appraisal_score_handler`
+
+### Hook registration
+
+Registered in `aion_custom_hr/hooks.py`:
+
+```python hooks.py
+doc_events = {
+    "Appraisal": {
+        "on_submit": "aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler",
+        "on_update": "aion_custom_hr.api.update_monthly_appraisal_score_handler.update_monthly_appraisal_score_handler"
+    }
+}
+```
+
+### Function signature
+
+```python
+@frappe.whitelist()
+def update_monthly_appraisal_score_handler(doc, method=None)
+```
+
+**Module:** `aion_custom_hr.api.update_monthly_appraisal_score_handler`
+
+<Note>
+  The function is decorated with `@frappe.whitelist()`, making it callable from client-side JavaScript via `frappe.call()` in addition to being wired as a doc-event hook.
+</Note>
+
+### Parameters
+
+<ParamField path="doc" type="object | string" required>
+  The Appraisal document. When called as a whitelisted endpoint the argument may arrive as a JSON string; the function detects this and deserialises it automatically using `frappe._dict(json.loads(doc))`.
+</ParamField>
+
+<ParamField path="method" type="string" default="None">
+  Hook event name passed by Frappe (`"on_submit"` or `"on_update"`). Not used inside the function body.
+</ParamField>
+
+### Score conversion
+
+The function fetches the single most recently modified **submitted** Appraisal for the employee:
+
+```python
+frappe.get_all(
+    "Appraisal",
+    filters={"employee": doc.employee, "docstatus": 1},
+    fields=["final_score", "total_score"],
+    order_by="modified desc",
+    limit=1
+)
+```
+
+It then converts `total_score` (expected to be on a 0–5 scale) to a 0–100 percentage:
+
+```
+monthly_score = (total_score / 5) * 100
+```
+
+If no submitted appraisal is found, `monthly_score` defaults to `0`.
+
+### Write behaviour
+
+`Employee.monthly_appraisal_score` is only updated when the computed value differs from the value already stored, avoiding redundant writes:
+
+```python
+if emp_doc.monthly_appraisal_score != monthly_score:
+    frappe.db.set_value("Employee", doc.employee, "monthly_appraisal_score", monthly_score)
+```
+
+### Source code
+
+```python aion_custom_hr/api/update_monthly_appraisal_score_handler.py
+import frappe
+
+@frappe.whitelist()
+def update_monthly_appraisal_score_handler(doc, method=None):
+    import json
+    # Si doc est une chaîne, le charger en dict
+    if isinstance(doc, str):
+        doc = frappe._dict(json.loads(doc))
+    frappe.logger().info(f"Appraisal submitted: {doc.name} for employee {doc.employee}")
+    last_appraisal = frappe.get_all(
+        "Appraisal",
+        filters={"employee": doc.employee, "docstatus": 1},
+        fields=["final_score", "total_score"],
+        order_by="modified desc",
+        limit=1
+    )
+    if last_appraisal:
+        raw_score = last_appraisal[0].get("total_score", 0)
+        monthly_score = (raw_score / 5) * 100 if raw_score else 0
+    else:
+        monthly_score = 0
+    emp_doc = frappe.get_doc("Employee", doc.employee)
+    if emp_doc.monthly_appraisal_score != monthly_score:
+        frappe.db.set_value("Employee", doc.employee, "monthly_appraisal_score", monthly_score)
+```
+
+---
+
+## `calculate_monthly_appraisal_bonus`
+
+### Function signature
+
+```python
+def calculate_monthly_appraisal_bonus(employee, base)
+```
+
+**Module:** `aion_custom_hr.monthly_appraisal_bonus`
+
+### Parameters
+
+<ParamField path="employee" type="string" required>
+  The `Employee.name` (primary key) of the employee for whom the bonus is being calculated.
+</ParamField>
+
+<ParamField path="base" type="number" required>
+  The base salary amount. The returned bonus is a percentage of this value.
+</ParamField>
+
+### Return value
+
+<ResponseField name="component_amount" type="number">
+  The computed bonus amount. Calculated as `base × rate` where `rate` is determined by the employee's `monthly_appraisal_score` tier. Returns `0.0` when the score is below 50.
+</ResponseField>
+
+### Bonus tiers
+
+| Score range | Rate | Bonus |
+|---|---|---|
+| ≥ 95 | 25 % | `base × 0.25` |
+| ≥ 90 | 22.5 % | `base × 0.225` |
+| ≥ 75 | 20 % | `base × 0.20` |
+| ≥ 65 | 15 % | `base × 0.15` |
+| ≥ 50 | 10 % | `base × 0.10` |
+| < 50 | 0 % | `0.0` |
+
+<Tip>
+  `monthly_appraisal_score` is written by `update_monthly_appraisal_score_handler` each time an Appraisal is submitted or updated. Ensure at least one submitted Appraisal exists for the employee before running payroll, or the score will be `0` and no bonus will be paid.
+</Tip>
+
+### Source code
+
+```python aion_custom_hr/monthly_appraisal_bonus.py
+import frappe
+
+def calculate_monthly_appraisal_bonus(employee, base):
+    """
+    Calcule le montant du composant salarial 'Monthly Appraisal Bonus' selon le score mensuel de l'employé.
+    :param employee: Nom de l'employé (Employee.name)
+    :param base: Montant de base du salaire
+    :return: Montant du bonus
+    """
+    emp_doc = frappe.get_doc("Employee", employee)
+    latest_score = emp_doc.monthly_appraisal_score or 0
+    if latest_score >= 95:
+        component_amount = base * 0.25
+    elif latest_score >= 90:
+        component_amount = base * 0.225
+    elif latest_score >= 75:
+        component_amount = base * 0.20
+    elif latest_score >= 65:
+        component_amount = base * 0.15
+    elif latest_score >= 50:
+        component_amount = base * 0.10
+    else:
+        component_amount = 0.0
+    return component_amount
+```

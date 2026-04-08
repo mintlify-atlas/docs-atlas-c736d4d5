@@ -1,0 +1,92 @@
+---
+title: 'Leave application'
+description: 'Block leave applications when the employee does not have enough remaining leave balance.'
+keywords: ['leave application', 'leave balance', 'validate', 'remaining leaves', 'frappe throw']
+---
+
+## Overview
+
+`validate_leave_balance` runs during the `validate` hook on every **Leave Application** document. It looks up the employee's remaining balance for the requested leave type and raises an error if the application exceeds it.
+
+## Hook registration
+
+Registered in `aion_custom_hr/hooks.py`:
+
+```python hooks.py
+doc_events = {
+    "Leave Application": {
+        "validate": "aion_custom_hr.api.leave_application.validate_leave_balance"
+    }
+}
+```
+
+## Function signature
+
+```python
+def validate_leave_balance(doc, method=None)
+```
+
+**Module:** `aion_custom_hr.api.leave_application`
+
+## Parameters
+
+<ParamField path="doc" type="object" required>
+  The Leave Application document being validated. The function reads `doc.employee`, `doc.leave_type`, and `doc.total_leave_days`.
+</ParamField>
+
+<ParamField path="method" type="string" default="None">
+  The hook event name passed by Frappe. Not used inside the function body; included only to satisfy the doc-event callback signature.
+</ParamField>
+
+## Fields read from the document
+
+| Field | Type | Description |
+|---|---|---|
+| `doc.employee` | string | Employee identifier used to look up the leave balance record. |
+| `doc.leave_type` | string | Leave type name used to look up the leave balance record. |
+| `doc.total_leave_days` | number | Number of days requested. Defaults to `0` if not set. |
+
+## Leave Balance lookup
+
+The function queries the **Leave Balance** doctype for a record matching both `employee` and `leave_type`, and retrieves the `remaining_leaves` field:
+
+```python
+leave_balance = frappe.db.get_value('Leave Balance', {
+    'employee': doc.employee,
+    'leave_type': doc.leave_type
+}, 'remaining_leaves')
+```
+
+<Note>
+  If no matching Leave Balance record is found, `frappe.db.get_value` returns `None` and the validation is skipped — no error is raised.
+</Note>
+
+## Error behaviour
+
+When `remaining_leaves` is found **and** `doc.total_leave_days > remaining_leaves`, the function calls `frappe.throw()`:
+
+```
+Solde insuffisant : il vous reste {remaining_leaves} jours, vous avez demandé {requested_days}.
+```
+
+This halts the save operation and displays the message to the user.
+
+<Warning>
+  The error message is currently in French. Ensure users of the system are aware of this, or localise the string if multi-language support is required.
+</Warning>
+
+## Source code
+
+```python aion_custom_hr/api/leave_application.py
+import frappe
+
+def validate_leave_balance(doc, method=None):
+    # Récupérer le solde de congé de l'employé pour le type de congé
+    leave_balance = frappe.db.get_value('Leave Balance', {
+        'employee': doc.employee,
+        'leave_type': doc.leave_type
+    }, 'remaining_leaves')
+    requested_days = doc.total_leave_days or 0
+    if leave_balance is not None and requested_days > leave_balance:
+        frappe.throw(f"Solde insuffisant : il vous reste {leave_balance} jours, vous avez demandé {requested_days}.")
+```

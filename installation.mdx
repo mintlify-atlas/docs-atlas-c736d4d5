@@ -1,0 +1,128 @@
+---
+title: "Installation"
+description: "Install aion_custom_hr into an existing Frappe bench running ERPNext with the HR module."
+---
+
+## Prerequisites
+
+Before installing, confirm your environment meets the following requirements:
+
+- **Frappe bench** — a working bench installation managing at least one site
+- **ERPNext** with the HR module installed and enabled on your site
+- **Python 3.10 or higher** — required by `aion_custom_hr` (`requires-python = ">=3.10"` in `pyproject.toml`)
+
+<Note>
+  `aion_custom_hr` does not function as a standalone application. ERPNext must be installed on the same site before you proceed.
+</Note>
+
+## Install the app
+
+<Steps>
+  <Step title="Fetch the app into your bench">
+    Run `bench get-app` from your bench root directory to clone the repository into the `apps/` folder:
+
+    ```bash
+    bench get-app https://github.com/precatfa-creator/ion_hr
+    ```
+
+    Bench clones the repository and installs its Python package (built with `flit_core`) into the bench's virtual environment.
+  </Step>
+
+  <Step title="Install the app on your site">
+    Replace `<your-site>` with the name of the site you want to install the app on (e.g. `mycompany.localhost`):
+
+    ```bash
+    bench --site <your-site> install-app aion_custom_hr
+    ```
+
+    This registers the app against the site and makes its modules and doctypes available.
+  </Step>
+
+  <Step title="Run migrations to load fixtures">
+    `aion_custom_hr` ships fixtures that create the custom fields, salary component, and salary structure assignment data automatically. Run `migrate` to apply them:
+
+    ```bash
+    bench --site <your-site> migrate
+    ```
+
+    The following fixtures are loaded during migration (defined in `hooks.py`):
+
+    | Fixture type | What is created |
+    |---|---|
+    | `Custom Field` | Fields on Employee, Department, Attendance, Shift Type, Timesheet, and Salary Structure Assignment |
+    | `Salary Component` | **Monthly Appraisal Bonus** earning component with a formula based on `monthly_appraisal_score` |
+    | `Salary Structure Assignment` | Custom rate/score fields (`rate_1`–`rate_5`, `score_1`–`score_5`) |
+
+    <Tip>
+      If you need to re-import fixtures without running a full migration, you can use `bench --site <your-site> import-fixtures --app aion_custom_hr`.
+    </Tip>
+  </Step>
+</Steps>
+
+## How fixtures are loaded
+
+`aion_custom_hr` declares its fixtures in `hooks.py`:
+
+```python
+fixtures = [
+    "Custom Field",
+    "Salary Component",
+    {"dt": "Salary Structure Assignment"}
+]
+```
+
+When `bench migrate` runs, Frappe reads the JSON files from `aion_custom_hr/fixtures/` and upserts those records into the site database. No manual data entry is required — all custom fields, the appraisal bonus salary component, and the Timesheet Workflow are created automatically.
+
+The Timesheet Workflow (`timesheet_workflow.json`) and Timesheet Approval Workflow (`timesheet_approval_workflow.json`) are also included as fixtures and will appear in **Workflow** records after migration.
+
+## Verify the installation
+
+After migration completes, confirm the app is installed and its fixtures are present:
+
+<Steps>
+  <Step title="Check the installed apps list">
+    ```bash
+    bench --site <your-site> list-apps
+    ```
+
+    The output should include `aion_custom_hr`.
+  </Step>
+
+  <Step title="Confirm custom fields exist">
+    Open the Frappe desk and navigate to **Customize Form**. Select the **Employee** doctype. You should see two new fields:
+
+    - `years_of_experience` — inserted after **Date of Joining**
+    - `monthly_appraisal_score` — inserted after **Salary Mode**
+
+    For the **Department** doctype, confirm:
+
+    - `work_assignment_approver` — a table field inserted after **Shift Request Approver**
+    - `training_approver` — a table field inserted after **Work Assignment Approver**
+  </Step>
+
+  <Step title="Confirm the salary component exists">
+    Navigate to **Payroll → Salary Component** and search for **Monthly Appraisal Bonus**. The component should be active and have **Amount Based on Formula** enabled.
+  </Step>
+
+  <Step title="Confirm the Timesheet Workflow is active">
+    Navigate to **Settings → Workflow** and search for **Timesheet Workflow**. The workflow should have **Is Active** checked and its document type set to **Timesheet**.
+  </Step>
+</Steps>
+
+## Uninstalling
+
+<Warning>
+  Uninstalling removes the app from the site but does **not** automatically delete custom fields, workflows, or salary components created by fixtures. Remove those records manually from the desk if needed.
+</Warning>
+
+To uninstall the app from a site:
+
+```bash
+bench --site <your-site> uninstall-app aion_custom_hr
+```
+
+To also remove the app source from the bench entirely:
+
+```bash
+bench remove-app aion_custom_hr
+```

@@ -1,80 +1,188 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Verify that aion_custom_hr is working correctly after installation by checking custom fields, workflows, and live document behavior."
 ---
 
-## Get started in three steps
+This guide walks you through confirming each major feature of `aion_custom_hr` is active and behaving as expected. Complete [Installation](/installation) before starting here.
 
-Get your documentation site running locally and make your first customization.
+<Note>
+  All verification steps use the Frappe desk UI. You must be logged in as a user with System Manager or HR Manager permissions.
+</Note>
 
-### Step 1: Set up your local environment
+## 1. Verify custom fields on Employee and Department
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<Steps>
+  <Step title="Open Customize Form for Employee">
+    In the desk, go to **Settings → Customize Form**. In the **Enter Form Type** field, type `Employee` and press Enter.
 
-### Step 2: Deploy your changes
+    Scroll through the fields list and confirm the following custom fields are present:
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    | Field label | Fieldname | Position |
+    |---|---|---|
+    | Years of Experience | `years_of_experience` | After Date of Joining |
+    | Monthly appraisal score | `monthly_appraisal_score` | After Salary Mode |
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    Both fields should have **In Standard Filter** or **In List View** set as configured in the fixture.
+  </Step>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Open Customize Form for Department">
+    Repeat the same steps with `Department` as the form type. Confirm:
 
-### Step 3: Go live
+    | Field label | Fieldname | Type | Position |
+    |---|---|---|---|
+    | Work Assignment Approver | `work_assignment_approver` | Table | After Shift Request Approver |
+    | Training Approver | `training_approver` | Table | After Work Assignment Approver |
+  </Step>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+  <Step title="Open an Employee record to confirm the fields render">
+    Navigate to **HR → Employee** and open any existing employee. Scroll to the employment details section and confirm you can see the **Years of Experience** field. Scroll to the salary section and confirm **Monthly appraisal score** is visible.
+
+    <Tip>
+      `monthly_appraisal_score` is updated automatically when an Appraisal is submitted. You do not need to fill it manually.
+    </Tip>
+  </Step>
+</Steps>
+
+## 2. Check the Timesheet Workflow is active
+
+<Steps>
+  <Step title="Navigate to Workflow list">
+    Go to **Settings → Workflow** (or search for `Workflow` in the search bar).
+  </Step>
+
+  <Step title="Confirm both Timesheet workflows are present">
+    You should see two workflows for Timesheets:
+
+    - **Timesheet Workflow** — for general use; approvers use the `Approver` role
+    - **Timesheet Approval Workflow** — for project-based timesheets; approvers are `Project Manager` or `Direct Manager`
+
+    Open **Timesheet Workflow** and verify:
+
+    - **Is Active** is checked
+    - **Document Type** is `Timesheet`
+    - **Workflow State Field** is `status`
+    - Four states are listed: `Draft`, `Pending Approval`, `Approved`, `Rejected`
+  </Step>
+
+  <Step title="Test the workflow on a Timesheet">
+    Create a new Timesheet (go to **HR → Timesheet → New**). Fill in the employee and at least one time log entry. Save the document.
+
+    The status should show **Draft**. Click **Submit** — the workflow should transition the document to **Pending Approval** rather than directly submitting it.
+
+    <Warning>
+      If the status skips straight to `Submitted` without entering `Pending Approval`, the workflow is not active or another workflow is overriding it. Check that **Is Active** is enabled and no conflicting workflows exist for the Timesheet doctype.
+    </Warning>
+  </Step>
+</Steps>
+
+## 3. Test attendance status calculation
+
+The `set_attendance_status` handler runs on the `validate` event of every Attendance document. It compares the employee's actual check-in and check-out times against the assigned shift's scheduled times and grace periods.
+
+<Steps>
+  <Step title="Ensure a Shift Type is configured">
+    Go to **HR → Shift Type** and open any existing shift (or create one). Confirm it has:
+
+    - **Start Time** and **End Time** set (e.g. `08:00:00` and `17:00:00`)
+    - **Late Entry Grace Period** set to a non-zero value (e.g. `10` minutes)
+    - **Early Exit Grace Period** set to a non-zero value (e.g. `10` minutes)
+
+    You should also see two custom fields added by `aion_custom_hr`:
+
+    - **Late Entry Assume as Absent (minutes)** — threshold in minutes above which `late_entry_assume_as_absent` is flagged on the Attendance record
+    - **Early Exit Assume as Absent (minutes)** — same for early exits
+  </Step>
+
+  <Step title="Create a test Attendance record">
+    Go to **HR → Attendance → New** and fill in the following:
+
+    | Field | Value |
+    |---|---|
+    | Employee | Any active employee |
+    | Attendance Date | Today's date |
+    | Shift | The shift you configured above |
+    | In Time | A datetime 15 minutes after the shift start (e.g. `2026-04-08 08:15:00`) |
+    | Out Time | A datetime matching the shift end (e.g. `2026-04-08 17:00:00`) |
+
+    Click **Save** (do not submit yet — the `validate` hook fires on save).
+  </Step>
+
+  <Step title="Verify the calculated fields">
+    After saving, scroll down and confirm the following custom fields have been populated:
+
+    | Field | Expected value |
+    |---|---|
+    | `total_late_minutes` | `15` |
+    | `total_early_exit_minutes` | `0` |
+    | `late_entry` | Checked |
+    | `early_exit` | Unchecked |
+
+    The `status` field is set based on grace period logic:
+    - If late minutes ≤ Late Entry Grace Period → `Present`
+    - If late minutes > Late Entry Grace Period → `Present` (status stays Present; the `late_entry_assume_as_absent` checkbox is set if the threshold is exceeded)
+
+    <Note>
+      The client-side script in `attendance_status.js` also watches `total_late_minutes` and `total_early_exit_minutes` and can set the UI status to `Assume as Absent` if either value is positive. This is a client-side display aid; the authoritative value is set by the Python `validate` hook.
+    </Note>
+  </Step>
+</Steps>
+
+## 4. Verify the Monthly Appraisal Bonus salary component
+
+<Steps>
+  <Step title="Open the salary component">
+    Navigate to **Payroll → Salary Component** and search for `Monthly Appraisal Bonus`. Open the record.
+
+    Confirm:
+
+    - **Type** is `Earning`
+    - **Is Active** is checked
+    - **Amount Based on Formula** is checked
+    - **Condition** is `base > 0`
+  </Step>
+
+  <Step title="Review the bonus formula">
+    The **Formula** field should contain:
+
+    ```python
+    (base * 0.25) if monthly_appraisal_score >= 95 else \
+    (base * 0.225) if monthly_appraisal_score >= 90 else \
+    (base * 0.20) if monthly_appraisal_score >= 75 else \
+    (base * 0.15) if monthly_appraisal_score >= 65 else \
+    (base * 0.10) if monthly_appraisal_score >= 50 else 0.0
+    ```
+
+    The variable `monthly_appraisal_score` is read from the Employee record's custom field of the same name. The bonus is 0 when the score is below 50.
+  </Step>
+
+  <Step title="Test the appraisal score sync">
+    To confirm the score propagates from an Appraisal to the Employee record:
+
+    1. Go to **HR → Appraisal → New** and create an appraisal for an employee.
+    2. Fill in the appraisal criteria scores and save.
+    3. Submit the document.
+    4. Open the Employee record for that employee.
+    5. Check the **Monthly appraisal score** field — it should reflect `(total_score / 5) * 100` from the submitted appraisal.
+
+    <Tip>
+      The sync is handled by `update_monthly_appraisal_score_handler`, which fires on both `on_submit` and `on_update` of the Appraisal doctype. Re-submitting an appraisal after editing it will update the score again.
+    </Tip>
+  </Step>
+</Steps>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Attendance tracking" icon="clock" href="/features/attendance-tracking">
+    Learn how late entry and early exit thresholds work in detail.
+  </Card>
+  <Card title="Appraisal scoring" icon="chart-line" href="/features/appraisal-scoring">
+    Understand how monthly scores are calculated and applied to payroll.
+  </Card>
+  <Card title="Timesheet workflow" icon="list-check" href="/features/timesheet-workflow">
+    Configure approvers and understand the approval states.
+  </Card>
+  <Card title="Custom fields reference" icon="table" href="/configuration/custom-fields">
+    See all custom fields added by the app across every doctype.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

@@ -1,0 +1,196 @@
+---
+title: "Custom fields"
+description: "All custom fields added to standard ERPNext doctypes by aion_custom_hr."
+---
+
+`aion_custom_hr` extends five standard ERPNext doctypes with custom fields. All fields are defined as Frappe `Custom Field` fixtures and are applied automatically during `bench migrate`.
+
+---
+
+## Employee
+
+Two fields are added to the **Employee** doctype.
+
+| Field name | Label | Type | Inserted after | In list view | In standard filter |
+|---|---|---|---|---|---|
+| `years_of_experience` | Years of Experience | Int | `date_of_joining` | Yes | Yes |
+| `monthly_appraisal_score` | Monthly appraisal score | Float | `salary_mode` | No | No |
+
+### `years_of_experience`
+
+Stores the number of professional years of experience for the employee. Because `in_list_view` and `in_standard_filter` are both enabled, this field appears in the Employee list view and can be used as a filter directly from the list page — no custom report is needed.
+
+```json
+{
+  "doctype": "Custom Field",
+  "name": "years_of_experience",
+  "dt": "Employee",
+  "fieldname": "years_of_experience",
+  "label": "Years of Experience",
+  "fieldtype": "Int",
+  "insert_after": "date_of_joining",
+  "in_list_view": 1,
+  "in_standard_filter": 1
+}
+```
+
+### `monthly_appraisal_score`
+
+Stores the employee's current monthly performance score as a floating-point number. This field is **written automatically** — never edit it by hand. When an Appraisal document is submitted or updated, the `on_submit` / `on_update` hook (`aion_custom_hr.api.update_monthly_appraisal_score_handler`) reads the appraisal result and writes the value here. The **Monthly Appraisal Bonus** salary component formula reads this field at payroll time.
+
+<Note>
+  Because `monthly_appraisal_score` is set programmatically from submitted Appraisals, manually entering a value will be overwritten the next time a related Appraisal is submitted or updated.
+</Note>
+
+```json
+{
+  "doctype": "Custom Field",
+  "name": "monthly_appraisal_score",
+  "dt": "Employee",
+  "fieldname": "monthly_appraisal_score",
+  "label": "Monthly appraisal score",
+  "fieldtype": "Float",
+  "insert_after": "salary_mode"
+}
+```
+
+---
+
+## Department
+
+Two fields are added to the **Department** doctype. Both use the child table type `Department Approver`, which is the same child doctype used by ERPNext's built-in `leave_approver` and `shift_request_approver` tables.
+
+| Field name | Label | Type | Options | Inserted after |
+|---|---|---|---|---|
+| `work_assignment_approver` | Work Assignment Approver | Table | Department Approver | `shift_request_approver` |
+| `training_approver` | Training Approver | Table | Department Approver | `work_assignment_approver` |
+
+### `work_assignment_approver`
+
+A child table listing the employees who are authorised to approve work assignment requests for this department. The same field name (`work_assignment_approver`) is also added to the **Timesheet** doctype (see below) to hold the resolved approver list at the time of submission.
+
+### `training_approver`
+
+A child table listing the employees who are authorised to approve training requests for this department.
+
+```json
+[
+  {
+    "doctype": "Custom Field",
+    "name": "work_assignment_approver",
+    "dt": "Department",
+    "fieldname": "work_assignment_approver",
+    "label": "Work Assignment Approver",
+    "fieldtype": "Table",
+    "options": "Department Approver",
+    "insert_after": "shift_request_approver"
+  },
+  {
+    "doctype": "Custom Field",
+    "name": "training_approver",
+    "dt": "Department",
+    "fieldname": "training_approver",
+    "label": "Training Approver",
+    "fieldtype": "Table",
+    "options": "Department Approver",
+    "insert_after": "work_assignment_approver"
+  }
+]
+```
+
+---
+
+## Attendance
+
+Four fields are added to the **Attendance** doctype across two fixture files.
+
+| Field name | Label | Type | Inserted after | Source file |
+|---|---|---|---|---|
+| `total_late_minutes` | Total Late Minutes | Float | `status` | `attendance_custom_fields.json` |
+| `total_early_exit_minutes` | Total Early Exit Minutes | Float | `total_late_minutes` | `attendance_custom_fields.json` |
+| `late_entry_assume_as_absent` | Late Entry Assume as Absent | Check | `late_entry` | `custom_field_shift_late_early_assume_absent.json` |
+| `early_exit_assume_as_absent` | Early Exit Assume as Absent | Check | `early_exit` | `custom_field_shift_late_early_assume_absent.json` |
+
+### `total_late_minutes` and `total_early_exit_minutes`
+
+Numeric accumulators written by the attendance processing logic. `total_late_minutes` records how many minutes after the shift start the employee clocked in; `total_early_exit_minutes` records how many minutes before the shift end the employee clocked out.
+
+### `late_entry_assume_as_absent` and `early_exit_assume_as_absent`
+
+Checkbox fields that flag whether this attendance record was automatically flipped to **Assume as Absent** because the employee exceeded the threshold defined on the **Shift Type** (see [Shift Type fields](#shift-type) below). The `validate` hook on Attendance (`aion_custom_hr.api.attendance_status.set_attendance_status`) sets these flags and updates the `status` field accordingly.
+
+In addition to the new fields, this app also extends the **Attendance `status` field options** via a `Property Setter` fixture to add the `Assume as Absent` value:
+
+```json
+{
+  "doctype": "Property Setter",
+  "name": "Attendance-status-options",
+  "doc_type": "Attendance",
+  "field_name": "status",
+  "property": "options",
+  "value": "Present\nAbsent\nHalf Day\nOn Leave\nWork From Home\nAssume as Absent"
+}
+```
+
+---
+
+## Shift Type
+
+Two fields are added to the **Shift Type** doctype to configure the thresholds that trigger the "Assume as Absent" status on Attendance.
+
+| Field name | Label | Type | Inserted after |
+|---|---|---|---|
+| `late_entry_assume_as_absent` | Late Entry Assume as Absent (minutes) | Int | `late_entry_grace_period` |
+| `early_exit_assume_as_absent` | Early Exit Assume as Absent (minutes) | Int | `early_exit_grace_period` |
+
+Set **Late Entry Assume as Absent (minutes)** to the number of minutes of lateness beyond the grace period that should cause the attendance status to be set to `Assume as Absent`. Set **Early Exit Assume as Absent (minutes)** similarly for early exits. Leaving either field at `0` disables the corresponding threshold.
+
+```json
+[
+  {
+    "doctype": "Custom Field",
+    "name": "late_entry_assume_as_absent",
+    "dt": "Shift Type",
+    "fieldname": "late_entry_assume_as_absent",
+    "label": "Late Entry Assume as Absent (minutes)",
+    "fieldtype": "Int",
+    "insert_after": "late_entry_grace_period"
+  },
+  {
+    "doctype": "Custom Field",
+    "name": "early_exit_assume_as_absent",
+    "dt": "Shift Type",
+    "fieldname": "early_exit_assume_as_absent",
+    "label": "Early Exit Assume as Absent (minutes)",
+    "fieldtype": "Int",
+    "insert_after": "early_exit_grace_period"
+  }
+]
+```
+
+---
+
+## Timesheet
+
+One field is added to the **Timesheet** doctype.
+
+| Field name | Label | Type | Options | Inserted after |
+|---|---|---|---|---|
+| `work_assignment_approver` | Work Assignment Approver | Table | Work Assignment Approver | `tasks` |
+
+This child table holds the approver list resolved at the time the timesheet is submitted. It is used by the timesheet approval workflows to determine which users have permission to approve or reject the document.
+
+---
+
+## Salary Structure Assignment
+
+A "Rates and Scores" section with ten fields — five rate fields and five score fields — is added to the **Salary Structure Assignment** doctype. These fields are laid out in two columns within the section.
+
+| Field name | Label | Type | Column |
+|---|---|---|---|
+| `section_rate_score` | Rates and Scores | Section Break | — |
+| `rate_1` – `rate_5` | Rate 1 – Rate 5 | Float | Left |
+| `column_break_scores` | *(column break)* | Column Break | — |
+| `score_1` – `score_5` | Score 1 – Score 5 | Float | Right |
+
+These fields provide per-assignment rate and score slots that salary structure formulas can reference as variables during payroll processing.

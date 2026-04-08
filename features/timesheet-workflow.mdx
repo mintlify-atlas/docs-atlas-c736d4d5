@@ -1,0 +1,174 @@
+---
+title: "Timesheet workflow"
+description: "A structured four-state approval workflow for Timesheets, with per-department approver configuration using the Work Assignment Approver custom field."
+keywords: ["timesheet", "workflow", "approval", "approver", "department", "pending approval"]
+---
+
+## Overview
+
+`aion_custom_hr` ships a Frappe Workflow fixture that applies to the **Timesheet** doctype. The workflow enforces a review cycle before a Timesheet can be submitted: employees move their Timesheet from **Draft** to **Pending Approval**, and a designated approver then either approves or rejects it.
+
+The workflow is defined in `aion_custom_hr/fixtures/timesheet_workflow.json` and is loaded into Frappe via the fixtures mechanism.
+
+## Workflow states
+
+The workflow state is stored in the `status` field on the Timesheet document (`workflow_state_field: "status"`).
+
+<CardGroup cols={2}>
+  <Card title="Draft" icon="file">
+    Initial state. `doc_status = 0`. Any user with access to Timesheet can edit.
+  </Card>
+  <Card title="Pending Approval" icon="clock">
+    Submitted by the employee. `doc_status = 0`. Only the Approver role can edit.
+  </Card>
+  <Card title="Approved" icon="circle-check">
+    Accepted by an approver. `doc_status = 1`. Document is submitted. Only the Approver role can edit.
+  </Card>
+  <Card title="Rejected" icon="circle-x">
+    Rejected by an approver. `doc_status = 2`. Document is cancelled. Only the Approver role can edit.
+  </Card>
+</CardGroup>
+
+## Transitions
+
+| From state | Action | To state | Who can perform |
+|---|---|---|---|
+| Draft | Submit | Pending Approval | All |
+| Pending Approval | Approve | Approved | Approver |
+| Pending Approval | Reject | Rejected | Approver |
+
+The full workflow definition:
+
+```json
+{
+  "doctype": "Workflow",
+  "name": "Timesheet Workflow",
+  "workflow_name": "Timesheet Workflow",
+  "document_type": "Timesheet",
+  "is_active": 1,
+  "workflow_state_field": "status",
+  "states": [
+    {"state": "Draft",            "doc_status": 0, "allow_edit": "All"},
+    {"state": "Pending Approval", "doc_status": 0, "allow_edit": "Approver"},
+    {"state": "Approved",         "doc_status": 1, "allow_edit": "Approver"},
+    {"state": "Rejected",         "doc_status": 2, "allow_edit": "Approver"}
+  ],
+  "transitions": [
+    {"state": "Draft",            "action": "Submit",  "next_state": "Pending Approval", "allowed": "All"},
+    {"state": "Pending Approval", "action": "Approve", "next_state": "Approved",         "allowed": "Approver"},
+    {"state": "Pending Approval", "action": "Reject",  "next_state": "Rejected",         "allowed": "Approver"}
+  ]
+}
+```
+
+## Workflow lifecycle
+
+<Steps>
+  <Step title="Employee creates a Timesheet">
+    The Timesheet is created in **Draft** state. The employee fills in time log entries and project details. Any user with Timesheet access can edit at this stage.
+  </Step>
+  <Step title="Employee submits for approval">
+    The employee clicks **Submit** (the workflow action). The `status` field changes to `Pending Approval` and `doc_status` remains `0`. From this point, only users with the **Approver** role can modify the document.
+  </Step>
+  <Step title="Approver reviews the Timesheet">
+    A department approver opens the Timesheet. Two action buttons are available: **Approve** and **Reject**.
+  </Step>
+  <Step title="Approver approves or rejects">
+    - **Approve**: `status` → `Approved`, `doc_status` → `1`. The Timesheet is now submitted and locked.
+    - **Reject**: `status` → `Rejected`, `doc_status` → `2`. The Timesheet is cancelled.
+  </Step>
+</Steps>
+
+<Note>
+  Once a Timesheet reaches **Approved** or **Rejected**, no further workflow transitions are defined. To reopen a rejected Timesheet, an administrator must amend or recreate the document.
+</Note>
+
+## Configuring department approvers
+
+Approvers are configured at the **Department** level using the `work_assignment_approver` custom field — a child table of **Work Assignment Approver** records, each containing an `approver` field (a link to a Frappe User).
+
+### Adding an approver to a department
+
+<Steps>
+  <Step title="Open the Department document">
+    Go to **HR → Setup → Department** and open the department whose Timesheets need an approver.
+  </Step>
+  <Step title="Add a row to the Work Assignment Approver table">
+    In the **Work Assignment Approver** child table, click **Add Row** and select the user who should be able to approve Timesheets for this department.
+  </Step>
+  <Step title="Save the Department">
+    Save the document. The user is now registered as an approver for that department's projects.
+  </Step>
+</Steps>
+
+<Tip>
+  You can add multiple approvers per department. Any one of them can approve or reject a Pending Approval Timesheet associated with a project in that department.
+</Tip>
+
+## Checking approver status via API
+
+The `check_project_approver` function in `aion_custom_hr/api/timesheet.py` determines whether the current user is an approver for a given project's department, and returns the list of projects linked to the employee:
+
+```python
+def check_project_approver(project, user):
+    # Fetch the department the project belongs to
+    department = frappe.db.get_value('Project', project, 'department')
+
+    # Check if the user is listed in that department's approver table
+    is_approver = frappe.db.exists('Work Assignment Approver', {
+        'parenttype': 'Department',
+        'parent':     department,
+        'approver':   user
+    })
+
+    # Also return all projects linked to the employee (by user_id)
+    employee = frappe.db.get_value('Employee', {'user_id': user}, 'name')
+    projects = frappe.get_all('Project', filters={'employee': employee}, pluck='name')
+
+    return {
+        'is_approver': bool(is_approver),
+        'projects':    projects
+    }
+```
+
+The function returns:
+
+| Key | Type | Description |
+|---|---|---|
+| `is_approver` | `bool` | `True` if the user is listed as an approver in the project's department |
+| `projects` | `list[str]` | All project names where the user's Employee record is the linked employee |
+
+### Calling it from a client script
+
+```javascript
+frappe.call({
+    method: 'aion_custom_hr.api.timesheet.check_project_approver',
+    args: {
+        project: frm.doc.project,
+        user: frappe.session.user
+    },
+    callback(r) {
+        if (r.message && r.message.is_approver) {
+            // Show approve/reject controls, or enable workflow action buttons
+        }
+    }
+});
+```
+
+## Data flow summary
+
+```
+Department (work_assignment_approver table)
+    └── Work Assignment Approver rows (approver = User)
+
+Project (department field)
+    └── Links to Department
+
+Timesheet
+    └── project field → Project → Department → approver check
+    └── status field  → workflow state (Draft / Pending Approval / Approved / Rejected)
+```
+
+<Warning>
+  The **Approver** role must exist in your Frappe instance and must be assigned to users who should be able to perform the Approve and Reject workflow transitions. Simply adding a user to the `work_assignment_approver` table does not automatically grant them the Approver role.
+</Warning>
